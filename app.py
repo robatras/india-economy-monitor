@@ -128,19 +128,23 @@ def _start_date():
 
 def _fetch_one(sid, api_key):
     """Fetch one series with retries. Uses the official FRED API when a key is
-    configured (most reliable from a data center), else the public CSV endpoint."""
+    configured (reliable from a data center); otherwise tries the public CSV endpoint
+    once with a short timeout (it is often blocked for data-center IPs, so fail fast and
+    surface the add-a-key guidance rather than hanging)."""
+    retries = MAX_RETRIES if api_key else 1
+    timeout = REQUEST_TIMEOUT if api_key else 12
     last = None
-    for attempt in range(MAX_RETRIES):
+    for attempt in range(retries):
         try:
             if api_key:
                 params = {"series_id": sid, "api_key": api_key, "file_type": "json",
                           "observation_start": _start_date()}
-                r = requests.get(FRED_API, params=params, headers=HEADERS, timeout=REQUEST_TIMEOUT)
+                r = requests.get(FRED_API, params=params, headers=HEADERS, timeout=timeout)
                 r.raise_for_status()
                 df = _parse_fred_json(r.json())
             else:
                 params = {"id": sid, "cosd": _start_date()}
-                r = requests.get(FRED_CSV, params=params, headers=HEADERS, timeout=REQUEST_TIMEOUT)
+                r = requests.get(FRED_CSV, params=params, headers=HEADERS, timeout=timeout)
                 r.raise_for_status()
                 df = _parse_fred_csv(r.text, sid)
             if df.empty:
@@ -148,7 +152,7 @@ def _fetch_one(sid, api_key):
             return df, None
         except Exception as e:  # noqa: BLE001
             last = f"{type(e).__name__}: {e}"
-            if attempt < MAX_RETRIES - 1:
+            if attempt < retries - 1:
                 time.sleep(1.5 * (attempt + 1))
     return None, last
 
