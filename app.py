@@ -21,6 +21,9 @@ date.
 import datetime as dt
 import io
 
+import concurrent.futures
+import time
+
 import altair as alt
 import pandas as pd
 import requests
@@ -29,9 +32,17 @@ import streamlit as st
 st.set_page_config(page_title="India Economy Monitor", layout="wide")
 
 REFRESH_TTL_HOURS = 6
-FRED_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={id}"
-HEADERS = {"User-Agent": "Mozilla/5.0 (India Economy Monitor; educational dashboard)"}
 YEARS_OF_HISTORY = 10
+FRED_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+FRED_API = "https://api.stlouisfed.org/fred/series/observations"
+# A real browser User-Agent: FRED's download endpoint tarpits unusual agents.
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/125.0 Safari/537.36",
+    "Accept": "text/csv,application/json,*/*",
+}
+REQUEST_TIMEOUT = 45
+MAX_RETRIES = 3
 
 # ------------------------------------------------------------------ indicator config
 # transform: "level" | "yoy" (year-over-year % change) | "scale" (divide by `factor`)
@@ -101,20 +112,65 @@ def _parse_fred_csv(text, series_id):
     return out.reset_index(drop=True)
 
 
-@st.cache_data(ttl=REFRESH_TTL_HOURS * 3600, show_spinner="Fetching latest data from FRED...")
-def fetch_all(series_ids):
-    """Fetch every series once; stamp the moment of this successful retrieval."""
-    data, errors = {}, {}
-    for sid in series_ids:
+def _parse_fred_json(payload):
+    obs = payload.get("observations", [])
+    out = pd.DataFrame({
+        "date": pd.to_datetime([o.get("date") for o in obs], errors="coerce"),
+        "value": pd.to_numeric([o.get("value") for o in obs], errors="coerce"),  # "." -> NaN
+    }).dropna()
+    return out.reset_index(drop=True)
+
+
+def _start_date():
+    """Only pull enough history for the charts, so each request is small and fast."""
+    return (dt.date.today() - dt.timedelta(days=365 * (YEARS_OF_HISTORY + 2))).isoformat()
+
+
+def _fetch_one(sid, api_key):
+    """Fetch one series with retries. Uses the official FRED API when a key is
+    configured (most reliable from a data center), else the public CSV endpoint."""
+    last = None
+    for attempt in range(MAX_RETRIES):
         try:
-            r = requests.get(FRED_CSV.format(id=sid), headers=HEADERS, timeout=30)
-            r.raise_for_status()
-            df = _parse_fred_csv(r.text, sid)
+            if api_key:
+                params = {"series_id": sid, "api_key": api_key, "file_type": "json",
+                          "observation_start": _start_date()}
+                r = requests.get(FRED_API, params=params, headers=HEADERS, timeout=REQUEST_TIMEOUT)
+                r.raise_for_status()
+                df = _parse_fred_json(r.json())
+            else:
+                params = {"id": sid, "cosd": _start_date()}
+                r = requests.get(FRED_CSV, params=params, headers=HEADERS, timeout=REQUEST_TIMEOUT)
+                r.raise_for_status()
+                df = _parse_fred_csv(r.text, sid)
             if df.empty:
                 raise ValueError("no observations parsed")
-            data[sid] = df
+            return df, None
         except Exception as e:  # noqa: BLE001
-            errors[sid] = f"{type(e).__name__}: {e}"
+            last = f"{type(e).__name__}: {e}"
+            if attempt < MAX_RETRIES - 1:
+                time.sleep(1.5 * (attempt + 1))
+    return None, last
+
+
+@st.cache_data(ttl=REFRESH_TTL_HOURS * 3600, show_spinner="Fetching latest data from FRED...")
+def fetch_all(series_ids):
+    """Fetch every series (in parallel) and stamp the moment of this retrieval."""
+    try:
+        api_key = st.secrets.get("FRED_API_KEY")
+    except Exception:  # noqa: BLE001
+        api_key = None
+
+    data, errors = {}, {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+        futures = {ex.submit(_fetch_one, sid, api_key): sid for sid in series_ids}
+        for fut in concurrent.futures.as_completed(futures):
+            sid = futures[fut]
+            df, err = fut.result()
+            if df is not None:
+                data[sid] = df
+            else:
+                errors[sid] = err
     fetched_at = dt.datetime.now(dt.timezone.utc)
     return data, errors, fetched_at
 
@@ -175,7 +231,10 @@ with col_b:
 
 if errors:
     st.warning("Some series could not be retrieved this cycle: "
-               + ", ".join(f"{k} ({v})" for k, v in errors.items()))
+               + ", ".join(f"{k} ({v})" for k, v in errors.items())
+               + ".  If this persists, add a free FRED API key as a Streamlit secret "
+                 "named FRED_API_KEY (get one at fred.stlouisfed.org/docs/api/api_key.html) "
+                 "and the app will use the official FRED API instead of the public CSV endpoint.")
 
 # summary table of latest observations ------------------------------------------------
 summary_rows = []
