@@ -6,27 +6,34 @@ under control?**
 
 ## Indicators
 
-| Indicator | FRED ID | Units | Frequency | Transform | Primary source (via FRED) |
-|---|---|---|---|---|---|
-| Real GDP growth | `NGDPRSAXDCINQ` | % YoY | Quarterly | YoY % (vs 4 quarters) | IMF |
-| CPI inflation | `INDCPIALLMINMEI` | % YoY | Monthly | YoY % (vs 12 months) | OECD / India NSO |
-| 10-year govt bond yield | `INDIRLTLT01STM` | % p.a. | Monthly | level | OECD |
-| Industrial production growth | `INDPROINDMISMEI` | % YoY | Monthly | YoY % (vs 12 months) | OECD / India MoSPI |
-| USD/INR exchange rate | `DEXINUS` | INR per 1 USD | Daily | level | Federal Reserve Board H.10 |
-| FX reserves (excl. gold) | `TRESEGINM052N` | US$ billions | Monthly | ÷ 1e9 | IMF IFS / RBI |
+| Indicator | Units | Frequency | Transform | Source (keyless API) |
+|---|---|---|---|---|
+| USD/INR exchange rate | INR per 1 USD | Monthly | level | IMF IFS via DBnomics |
+| CPI inflation | % YoY | Monthly | YoY % (vs 12 months) | IMF IFS / India NSO via DBnomics |
+| FX reserves (excl. gold) | US$ billions | Monthly | ÷ 1,000 (millions → bn) | IMF IFS / RBI via DBnomics |
+| Real GDP growth | % per year | Annual | level | World Bank Open Data |
+| Industry value-added growth | % per year | Annual | level | World Bank Open Data |
+| Current account balance | % of GDP | Annual | level | World Bank Open Data |
 
-Data are retrieved from **FRED** (Federal Reserve Bank of St. Louis), which republishes
-each series from its primary source with attribution. Each chart on the dashboard shows
-its units, frequency, source link, latest observation date and value, and any transform.
+Data come from two **keyless, primary / international-organization APIs** that are reliable
+from cloud hosts:
+
+- **IMF International Financial Statistics (IFS)**, via the open **DBnomics** API
+  (`https://api.db.nomics.world`) for the monthly series.
+- **World Bank Open Data** API (`https://api.worldbank.org`) for the annual series.
+
+(FRED's public download endpoint blocks data-center IPs, so these APIs are used instead;
+the underlying compilers are still the IMF, the Reserve Bank of India / India's statistics
+office, and the World Bank.)
 
 **Exchange-rate convention:** USD/INR is quoted as rupees per 1 US dollar; a higher number
 means the rupee has weakened.
 
 ## Refresh
 
-- Data are cached for **6 hours** (`REFRESH_TTL_HOURS`) and re-fetched automatically on the
-  next visit after that window; there is also a **Refresh now** button.
-- The **last successful data refresh** timestamp (when the app last pulled from FRED) is
+- Data are cached for **6 hours** and re-fetched automatically on the next visit after that
+  window; there is also a **Refresh now** button.
+- The **last successful data refresh** timestamp (when the app last pulled from the APIs) is
   shown at the top, separately from each series' **latest observation date**.
 
 ## Run locally
@@ -40,12 +47,11 @@ streamlit run app.py
 
 1. Push `app.py`, `requirements.txt`, `README.md` to a public GitHub repo.
 2. share.streamlit.io → New app → pick the repo, main file `app.py` → Deploy.
-   Streamlit Cloud has open internet, so the FRED fetch works there.
+   No secrets or API keys are required.
 
 ## Verify
 
 - **Refresh evidence:** click **Refresh now** and note the updated timestamp (a successful
-  refresh need not change values if FRED has released nothing new).
+  refresh need not change values if the source has released nothing new).
 - **Observation check:** pick one series, read its latest value/date on the dashboard, and
-  compare to the same series' table on FRED (the chart's source link) or the original
-  publisher (e.g., RBI reference rate for USD/INR, MoSPI for CPI).
+  compare to the same series on DBnomics or the World Bank (each chart's source link).
