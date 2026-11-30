@@ -8,8 +8,8 @@ under control?**
 
 | Indicator | Units | Frequency | Transform | Source (keyless API) |
 |---|---|---|---|---|
-| USD/INR exchange rate | INR per 1 USD | Monthly | level | IMF IFS via DBnomics |
-| CPI inflation | % YoY | Monthly | YoY % (vs 12 months) | IMF IFS / India NSO via DBnomics |
+| USD/INR exchange rate | INR per 1 USD | Monthly | (INR/EUR) ÷ (USD/EUR) | European Central Bank |
+| CPI inflation | % per year | Annual | level | World Bank Open Data |
 | FX reserves (excl. gold) | US$ billions | Annual | ÷ 1e9 (US$ → bn) | World Bank Open Data |
 | Real GDP growth | % per year | Annual | level | World Bank Open Data |
 | Industry value-added growth | % per year | Annual | level | World Bank Open Data |
@@ -18,14 +18,15 @@ under control?**
 Data come from two **keyless, primary / international-organization APIs** that are reliable
 from cloud hosts:
 
-- **IMF International Financial Statistics (IFS)**, via the open **DBnomics** API
-  (`https://api.db.nomics.world`) for the monthly exchange-rate and CPI series.
+- **European Central Bank (ECB)** euro reference rates (`https://data-api.ecb.europa.eu`)
+  for the monthly USD/INR, derived as (INR per EUR) / (USD per EUR).
 - **World Bank Open Data** API (`https://api.worldbank.org`) for the annual series
-  (FX reserves, GDP growth, industry value added, current account).
+  (CPI inflation, FX reserves, GDP growth, industry value added, current account).
 
-(FRED's public download endpoint blocks data-center IPs, so these APIs are used instead;
-the underlying compilers are still the IMF, the Reserve Bank of India / India's statistics
-office, and the World Bank.)
+(FRED's public download endpoint blocks data-center IPs and the DBnomics mirror of IMF IFS
+was intermittently slow from the cloud, so these two fast, keyless primary sources are used
+instead; the underlying compilers include the ECB, the IMF, the Reserve Bank of India /
+India's statistics office, and the World Bank.)
 
 **Exchange-rate convention:** USD/INR is quoted as rupees per 1 US dollar; a higher number
 means the rupee has weakened.

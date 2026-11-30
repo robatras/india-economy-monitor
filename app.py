@@ -7,10 +7,10 @@ Question it helps answer:
     "Is India's growth holding up while inflation and the rupee stay under control?"
 
 Data sources (keyless, primary / international-organization APIs that work from the cloud):
-  - IMF International Financial Statistics (IFS), via the DBnomics open API
-    (monthly: exchange rate, CPI).
-  - World Bank Open Data API (annual: FX reserves, GDP growth, industry value added,
-    current account).
+  - European Central Bank (ECB) reference rates (monthly: USD/INR, derived from the
+    EUR/INR and EUR/USD reference rates).
+  - World Bank Open Data API (annual: CPI inflation, FX reserves, GDP growth, industry
+    value added, current account).
 
 Each chart states its units, frequency, source, latest observation date and value, and any
 transformation. The time of the last successful data refresh is shown separately from each
@@ -29,32 +29,34 @@ import streamlit as st
 st.set_page_config(page_title="India Economy Monitor", layout="wide")
 
 REFRESH_TTL_HOURS = 6
-REQUEST_TIMEOUT = 35          # DBnomics can be slow to regenerate a full series from a cold cache
+REQUEST_TIMEOUT = 20          # ECB and World Bank both respond in a few seconds
 MAX_RETRIES = 2
 HEADERS = {"User-Agent": "Mozilla/5.0 (India Economy Monitor; educational dashboard)",
            "Accept": "application/json"}
-DBNOMICS = "https://api.db.nomics.world/v22/series/{slug}?observations=1"
+ECB_EXR = "https://data-api.ecb.europa.eu/service/data/EXR/M.{cur}.EUR.SP00.A"
 WORLDBANK = "https://api.worldbank.org/v2/country/IND/indicator/{code}"
 
 # ------------------------------------------------------------------ indicator config
 # transform: "level" | "yoy" (periods) | "scale" (factor)
 INDICATORS = [
     {
-        "id": "IMF/IFS/M.IN.ENDA_XDC_USD_RATE", "provider": "dbnomics",
+        "id": "ECB/EXR/USDINR", "provider": "ecb_usdinr",
         "name": "USD/INR exchange rate", "units": "Indian rupees per 1 US dollar",
         "freq": "Monthly", "transform": "level", "history_years": 12, "zero_line": False,
-        "source": "IMF International Financial Statistics (via DBnomics)",
-        "url": "https://db.nomics.world/IMF/IFS/M.IN.ENDA_XDC_USD_RATE",
-        "note": "Quoted as INR per 1 USD: a RISE means the rupee has DEPRECIATED.",
+        "source": "European Central Bank (reference rates)",
+        "url": "https://data.ecb.europa.eu/data/datasets/EXR",
+        "note": ("Derived from ECB EUR reference rates: INR per USD = (INR per EUR) / "
+                 "(USD per EUR). Quoted as INR per 1 USD, so a RISE means the rupee "
+                 "has DEPRECIATED."),
     },
     {
-        "id": "IMF/IFS/M.IN.PCPI_IX", "provider": "dbnomics",
-        "name": "CPI inflation", "units": "% change, year over year",
-        "freq": "Monthly", "transform": "yoy", "periods": 12, "history_years": 12,
+        "id": "FP.CPI.TOTL.ZG", "provider": "worldbank",
+        "name": "CPI inflation", "units": "% per year",
+        "freq": "Annual", "transform": "level", "history_years": 20,
         "zero_line": True,
-        "source": "IMF IFS / India NSO (via DBnomics)",
-        "url": "https://db.nomics.world/IMF/IFS/M.IN.PCPI_IX",
-        "note": "YoY % change of the consumer price index.",
+        "source": "World Bank Open Data",
+        "url": "https://data.worldbank.org/indicator/FP.CPI.TOTL.ZG?locations=IN",
+        "note": "Annual consumer-price inflation, as published.",
     },
     {
         "id": "FI.RES.XGLD.CD", "provider": "worldbank",
@@ -93,17 +95,36 @@ INDICATORS = [
 
 
 # ------------------------------------------------------------------ data layer
-def _fetch_dbnomics(slug):
-    r = requests.get(DBNOMICS.format(slug=slug), headers=HEADERS, timeout=REQUEST_TIMEOUT)
+def _fetch_ecb_exr(cur):
+    """One ECB monthly reference-rate series: units of `cur` per 1 EUR."""
+    r = requests.get(ECB_EXR.format(cur=cur), params={"format": "jsondata"},
+                     headers=HEADERS, timeout=REQUEST_TIMEOUT)
     r.raise_for_status()
-    docs = r.json().get("series", {}).get("docs", [])
-    if not docs:
-        raise ValueError("no series returned")
-    d = docs[0]
-    out = pd.DataFrame({
-        "date": pd.to_datetime(d.get("period", []), errors="coerce"),
-        "value": pd.to_numeric(pd.Series(d.get("value", [])), errors="coerce"),  # "NA" -> NaN
-    }).dropna()
+    j = r.json()
+    series = j["dataSets"][0]["series"]
+    obs = series[next(iter(series))]["observations"]
+    tdim = next(d for d in j["structure"]["dimensions"]["observation"]
+                if d["id"] == "TIME_PERIOD")
+    periods = [v["id"] for v in tdim["values"]]
+    recs = [(periods[int(i)], v[0]) for i, v in obs.items() if v and v[0] is not None]
+    out = pd.DataFrame(recs, columns=["date", "value"])
+    if out.empty:
+        raise ValueError("no observations")
+    out["date"] = pd.to_datetime(out["date"], errors="coerce")
+    out["value"] = pd.to_numeric(out["value"], errors="coerce")
+    return out.dropna().sort_values("date").reset_index(drop=True)
+
+
+def _fetch_usdinr():
+    """USD/INR (rupees per 1 US dollar), derived from ECB EUR reference rates:
+    INR per USD = (INR per EUR) / (USD per EUR)."""
+    eur_inr = _fetch_ecb_exr("INR").rename(columns={"value": "inr"})
+    eur_usd = _fetch_ecb_exr("USD").rename(columns={"value": "usd"})
+    m = eur_inr.merge(eur_usd, on="date", how="inner")
+    m["value"] = m["inr"] / m["usd"]
+    out = m[["date", "value"]].dropna()
+    if out.empty:
+        raise ValueError("no overlapping observations")
     return out.sort_values("date").reset_index(drop=True)
 
 
@@ -130,8 +151,10 @@ def _cached_series(cfg_id, provider):
     last = None
     for attempt in range(MAX_RETRIES):
         try:
-            df = (_fetch_dbnomics(cfg_id) if provider == "dbnomics"
-                  else _fetch_worldbank(cfg_id))
+            if provider == "ecb_usdinr":
+                df = _fetch_usdinr()
+            else:
+                df = _fetch_worldbank(cfg_id)
             if df.empty:
                 raise ValueError("no observations parsed")
             return df, dt.datetime.now(dt.timezone.utc)
@@ -224,7 +247,7 @@ with col_b:
     st.markdown(
         f"**Last successful data refresh:** {local:%Y-%m-%d %H:%M %Z} "
         f"&nbsp;·&nbsp; auto-refreshes every {REFRESH_TTL_HOURS} h "
-        f"&nbsp;·&nbsp; sources: IMF IFS & World Bank (cited per chart)")
+        f"&nbsp;·&nbsp; sources: ECB & World Bank (cited per chart)")
 
 if errors:
     names = {c["id"]: c["name"] for c in INDICATORS}
@@ -276,15 +299,15 @@ with st.expander("Sources, units, and method", expanded=False):
     st.markdown(
         "Data come from two keyless, primary / international-organization APIs that are "
         "reliable from the cloud:\n\n"
-        "- **IMF International Financial Statistics (IFS)**, retrieved through the open "
-        "**DBnomics** API (monthly series: exchange rate, CPI). The underlying compilers "
-        "are the IMF and the Reserve Bank of India / India's statistics office.\n"
-        "- **World Bank Open Data** API (annual series: FX reserves, GDP growth, industry "
-        "value added, current account).\n\n"
-        "**Transformations.** CPI is converted to year-over-year percent change (vs 12 months "
-        "earlier). FX reserves are divided by 1e9 to show US\\$ billions (raw World Bank units "
-        "are current US\\$). GDP growth, industry growth, and the current account are shown as "
-        "published.\n\n"
+        "- **European Central Bank (ECB)** euro reference rates (monthly). USD/INR is "
+        "derived as (INR per EUR) / (USD per EUR).\n"
+        "- **World Bank Open Data** API (annual series: CPI inflation, FX reserves, GDP "
+        "growth, industry value added, current account). The underlying compilers include "
+        "the IMF, the Reserve Bank of India, and India's statistics office.\n\n"
+        "**Transformations.** USD/INR is computed from the two ECB reference rates (no other "
+        "transform). FX reserves are divided by 1e9 to show US\\$ billions (raw World Bank "
+        "units are current US\\$). CPI inflation, GDP growth, industry growth, and the current "
+        "account are shown as published.\n\n"
         "**Exchange-rate convention.** USD/INR is quoted as Indian rupees per 1 US dollar; "
         "a higher number means the rupee has weakened.\n\n"
         "**Refresh.** The *last successful data refresh* timestamp is the moment the app last "
