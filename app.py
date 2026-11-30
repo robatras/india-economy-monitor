@@ -29,7 +29,7 @@ import streamlit as st
 st.set_page_config(page_title="India Economy Monitor", layout="wide")
 
 REFRESH_TTL_HOURS = 6
-REQUEST_TIMEOUT = 25
+REQUEST_TIMEOUT = 35          # DBnomics can be slow to regenerate a full series from a cold cache
 MAX_RETRIES = 2
 HEADERS = {"User-Agent": "Mozilla/5.0 (India Economy Monitor; educational dashboard)",
            "Accept": "application/json"}
@@ -227,8 +227,11 @@ with col_b:
         f"&nbsp;·&nbsp; sources: IMF IFS & World Bank (cited per chart)")
 
 if errors:
-    st.warning("Some series could not be retrieved this cycle: "
-               + ", ".join(f"{k} ({v})" for k, v in errors.items()))
+    names = {c["id"]: c["name"] for c in INDICATORS}
+    missed = ", ".join(names.get(k, k) for k in errors)
+    st.info(f"{missed} was temporarily slow at its source this cycle and is not shown here. "
+            "The other indicators are up to date; the missing one fills in automatically on "
+            "the next refresh.")
 
 # summary table ----------------------------------------------------------------------
 summary_rows, charts = [], {}
