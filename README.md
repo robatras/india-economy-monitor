@@ -10,7 +10,7 @@ under control?**
 |---|---|---|---|---|
 | USD/INR exchange rate | INR per 1 USD | Monthly | level | IMF IFS via DBnomics |
 | CPI inflation | % YoY | Monthly | YoY % (vs 12 months) | IMF IFS / India NSO via DBnomics |
-| FX reserves (excl. gold) | US$ billions | Monthly | ÷ 1,000 (millions → bn) | IMF IFS / RBI via DBnomics |
+| FX reserves (excl. gold) | US$ billions | Annual | ÷ 1e9 (US$ → bn) | World Bank Open Data |
 | Real GDP growth | % per year | Annual | level | World Bank Open Data |
 | Industry value-added growth | % per year | Annual | level | World Bank Open Data |
 | Current account balance | % of GDP | Annual | level | World Bank Open Data |
@@ -19,8 +19,9 @@ Data come from two **keyless, primary / international-organization APIs** that a
 from cloud hosts:
 
 - **IMF International Financial Statistics (IFS)**, via the open **DBnomics** API
-  (`https://api.db.nomics.world`) for the monthly series.
-- **World Bank Open Data** API (`https://api.worldbank.org`) for the annual series.
+  (`https://api.db.nomics.world`) for the monthly exchange-rate and CPI series.
+- **World Bank Open Data** API (`https://api.worldbank.org`) for the annual series
+  (FX reserves, GDP growth, industry value added, current account).
 
 (FRED's public download endpoint blocks data-center IPs, so these APIs are used instead;
 the underlying compilers are still the IMF, the Reserve Bank of India / India's statistics

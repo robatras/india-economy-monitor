@@ -8,8 +8,9 @@ Question it helps answer:
 
 Data sources (keyless, primary / international-organization APIs that work from the cloud):
   - IMF International Financial Statistics (IFS), via the DBnomics open API
-    (monthly: exchange rate, CPI, reserves).
-  - World Bank Open Data API (annual: GDP growth, industry value added, current account).
+    (monthly: exchange rate, CPI).
+  - World Bank Open Data API (annual: FX reserves, GDP growth, industry value added,
+    current account).
 
 Each chart states its units, frequency, source, latest observation date and value, and any
 transformation. The time of the last successful data refresh is shown separately from each
@@ -56,13 +57,13 @@ INDICATORS = [
         "note": "YoY % change of the consumer price index.",
     },
     {
-        "id": "IMF/IFS/M.IN.RAXG_USD", "provider": "dbnomics",
+        "id": "FI.RES.XGLD.CD", "provider": "worldbank",
         "name": "FX reserves (excl. gold)", "units": "US$ billions",
-        "freq": "Monthly", "transform": "scale", "factor": 1000.0, "history_years": 12,
+        "freq": "Annual", "transform": "scale", "factor": 1e9, "history_years": 20,
         "zero_line": False,
-        "source": "IMF IFS / RBI (via DBnomics)",
-        "url": "https://db.nomics.world/IMF/IFS/M.IN.RAXG_USD",
-        "note": "Reserve assets excluding gold; raw units are US$ millions, shown in US$ bn.",
+        "source": "World Bank Open Data (IMF/RBI compiled)",
+        "url": "https://data.worldbank.org/indicator/FI.RES.XGLD.CD?locations=IN",
+        "note": "Total reserves minus gold; raw units are current US$, shown in US$ bn.",
     },
     {
         "id": "NY.GDP.MKTP.KD.ZG", "provider": "worldbank",
