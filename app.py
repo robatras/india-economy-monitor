@@ -201,6 +201,11 @@ def pct_fmt(v):
     return f"{v:,.2f}"
 
 
+def esc(s):
+    """Escape '$' so Streamlit markdown does not read 'US$ billions' as LaTeX math."""
+    return str(s).replace("$", "\\$")
+
+
 # ------------------------------------------------------------------ UI
 st.title("India Economy Monitor")
 st.caption("Is India's growth holding up while inflation and the rupee stay under control? "
@@ -250,7 +255,7 @@ st.subheader("Charts")
 cols = st.columns(2)
 for i, cfg in enumerate(INDICATORS):
     with cols[i % 2]:
-        st.markdown(f"**{cfg['name']}**  \n*{cfg['units']} · {cfg['freq']}*")
+        st.markdown(f"**{cfg['name']}**  \n*{esc(cfg['units'])} · {cfg['freq']}*")
         if cfg["id"] not in charts or charts[cfg["id"]].empty:
             st.info("Data unavailable this refresh cycle.")
             continue
@@ -258,9 +263,9 @@ for i, cfg in enumerate(INDICATORS):
                         use_container_width=True)
         last = charts[cfg["id"]].iloc[-1]
         st.caption(
-            f"Latest: {pct_fmt(last['value'])} ({cfg['units']}) on "
+            f"Latest: {pct_fmt(last['value'])} ({esc(cfg['units'])}) on "
             f"{pd.to_datetime(last['date']).strftime('%Y-%m-%d')}. "
-            f"{cfg['note']} Source: [{cfg['source']}]({cfg['url']})."
+            f"{esc(cfg['note'])} Source: [{esc(cfg['source'])}]({cfg['url']})."
         )
 
 # sources ----------------------------------------------------------------------------
@@ -269,13 +274,13 @@ with st.expander("Sources, units, and method", expanded=False):
         "Data come from two keyless, primary / international-organization APIs that are "
         "reliable from the cloud:\n\n"
         "- **IMF International Financial Statistics (IFS)**, retrieved through the open "
-        "**DBnomics** API (monthly series: exchange rate, CPI, reserves). The underlying "
-        "compilers are the IMF and the Reserve Bank of India / India's statistics office.\n"
-        "- **World Bank Open Data** API (annual series: GDP growth, industry value added, "
-        "current account).\n\n"
+        "**DBnomics** API (monthly series: exchange rate, CPI). The underlying compilers "
+        "are the IMF and the Reserve Bank of India / India's statistics office.\n"
+        "- **World Bank Open Data** API (annual series: FX reserves, GDP growth, industry "
+        "value added, current account).\n\n"
         "**Transformations.** CPI is converted to year-over-year percent change (vs 12 months "
-        "earlier). FX reserves are divided by 1,000 to show US$ billions (raw IFS units are "
-        "US$ millions). GDP growth, industry growth, and the current account are shown as "
+        "earlier). FX reserves are divided by 1e9 to show US\\$ billions (raw World Bank units "
+        "are current US\\$). GDP growth, industry growth, and the current account are shown as "
         "published.\n\n"
         "**Exchange-rate convention.** USD/INR is quoted as Indian rupees per 1 US dollar; "
         "a higher number means the rupee has weakened.\n\n"
@@ -286,5 +291,5 @@ with st.expander("Sources, units, and method", expanded=False):
         "value if the source has released no new data."
     )
     for cfg in INDICATORS:
-        st.markdown(f"- **{cfg['name']}** (`{cfg['id']}`) — {cfg['units']}, "
-                    f"{cfg['freq']}. [{cfg['source']}]({cfg['url']})")
+        st.markdown(f"- **{cfg['name']}** (`{cfg['id']}`) — {esc(cfg['units'])}, "
+                    f"{cfg['freq']}. [{esc(cfg['source'])}]({cfg['url']})")
