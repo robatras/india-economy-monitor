@@ -28,8 +28,8 @@ import streamlit as st
 st.set_page_config(page_title="India Economy Monitor", layout="wide")
 
 REFRESH_TTL_HOURS = 6
-REQUEST_TIMEOUT = 30
-MAX_RETRIES = 3
+REQUEST_TIMEOUT = 25
+MAX_RETRIES = 2
 HEADERS = {"User-Agent": "Mozilla/5.0 (India Economy Monitor; educational dashboard)",
            "Accept": "application/json"}
 DBNOMICS = "https://api.db.nomics.world/v22/series/{slug}?observations=1"
@@ -122,35 +122,43 @@ def _fetch_worldbank(code):
     return out.dropna().sort_values("date").reset_index(drop=True)
 
 
-def _fetch_one(cfg):
+@st.cache_data(ttl=REFRESH_TTL_HOURS * 3600, show_spinner=False)
+def _cached_series(cfg_id, provider):
+    """Fetch and cache ONE series. Raises on failure so a failed series is NOT cached
+    (it is retried on the next load), while successful series stay cached for the TTL."""
     last = None
     for attempt in range(MAX_RETRIES):
         try:
-            df = (_fetch_dbnomics(cfg["id"]) if cfg["provider"] == "dbnomics"
-                  else _fetch_worldbank(cfg["id"]))
+            df = (_fetch_dbnomics(cfg_id) if provider == "dbnomics"
+                  else _fetch_worldbank(cfg_id))
             if df.empty:
                 raise ValueError("no observations parsed")
-            return df, None
+            return df, dt.datetime.now(dt.timezone.utc)
         except Exception as e:  # noqa: BLE001
-            last = f"{type(e).__name__}: {e}"
+            last = e
             if attempt < MAX_RETRIES - 1:
-                time.sleep(1.2 * (attempt + 1))
-    return None, last
+                time.sleep(1.0 * (attempt + 1))
+    raise last
 
 
-@st.cache_data(ttl=REFRESH_TTL_HOURS * 3600, show_spinner="Fetching latest data...")
-def fetch_all(_cfgs):
-    data, errors = {}, {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-        futures = {ex.submit(_fetch_one, cfg): cfg["id"] for cfg in _cfgs}
-        for fut in concurrent.futures.as_completed(futures):
-            sid = futures[fut]
-            df, err = fut.result()
+def load_all(cfgs):
+    """Load every series (each independently cached). A transient failure on one series
+    leaves the others untouched and is retried next time, not frozen for the whole TTL."""
+    data, errors, times = {}, {}, []
+    def one(cfg):
+        try:
+            df, ts = _cached_series(cfg["id"], cfg["provider"])
+            return cfg["id"], df, ts, None
+        except Exception as e:  # noqa: BLE001
+            return cfg["id"], None, None, f"{type(e).__name__}: {e}"
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+        for sid, df, ts, err in ex.map(one, cfgs):
             if df is not None:
                 data[sid] = df
+                times.append(ts)
             else:
                 errors[sid] = err
-    fetched_at = dt.datetime.now(dt.timezone.utc)
+    fetched_at = max(times) if times else dt.datetime.now(dt.timezone.utc)
     return data, errors, fetched_at
 
 
@@ -197,15 +205,14 @@ st.title("India Economy Monitor")
 st.caption("Is India's growth holding up while inflation and the rupee stay under control? "
            "Six indicators from primary sources, refreshed automatically.")
 
-cfgs = tuple(INDICATORS)  # hashable for the cache key (ignored via leading underscore)
-
 col_a, col_b = st.columns([1, 3])
 with col_a:
     if st.button("Refresh now", width="stretch"):
-        fetch_all.clear()
+        _cached_series.clear()
         st.rerun()
 
-data, errors, fetched_at = fetch_all(INDICATORS)
+with st.spinner("Fetching latest data..."):
+    data, errors, fetched_at = load_all(INDICATORS)
 local = fetched_at.astimezone()
 with col_b:
     st.markdown(
